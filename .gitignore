@@ -1,0 +1,30 @@
+# Maven / Java
+target/
+*.class
+*.jar
+
+# IDE
+.idea/
+*.iml
+.project
+.classpath
+.settings/
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Secrets/local env
+.env
+.env.*
+!.env.example
+application-local.properties
+application-secret.properties
+secrets/
+*.pem
+*.key
+
+# Logs / test output
+*.log
+surefire-reports/

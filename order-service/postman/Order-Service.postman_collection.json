@@ -1,0 +1,284 @@
+{
+  "info": {
+    "name": "Order Service",
+    "description": "Tests the Order Service through API Gateway. Login first, set product_id to an existing Product Service ID, then create and retrieve an order.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "gateway_url",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "auth_url",
+      "value": "http://localhost:8082"
+    },
+    {
+      "key": "username",
+      "value": "testuser"
+    },
+    {
+      "key": "password",
+      "value": "password123"
+    },
+    {
+      "key": "product_id",
+      "value": "REPLACE_WITH_EXISTING_PRODUCT_ID"
+    },
+    {
+      "key": "quantity",
+      "value": "2"
+    },
+    {
+      "key": "access_token",
+      "value": ""
+    },
+    {
+      "key": "refresh_token",
+      "value": ""
+    },
+    {
+      "key": "order_id",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "0 - Login (get access token)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{auth_url}}/api/auth/login",
+        "body": {
+          "mode": "raw",
+          "raw": "{\\n  \"username\": \"{{username}}\",\\n  \"password\": \"{{password}}\"\\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Login succeeds', function () { pm.response.to.have.status(200); });",
+              "const body = pm.response.json();",
+              "if (body.accessToken) pm.collectionVariables.set('access_token', body.accessToken);",
+              "if (body.refreshToken) pm.collectionVariables.set('refresh_token', body.refreshToken);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "1 - Create order (valid product)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{access_token}}"
+          }
+        ],
+        "url": "{{gateway_url}}/orders",
+        "body": {
+          "mode": "raw",
+          "raw": "{\\n  \"productId\": \"{{product_id}}\",\\n  \"quantity\": {{quantity}}\\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Order created', function () { pm.response.to.have.status(201); });",
+              "const body = pm.response.json();",
+              "pm.test('Order has calculated total', function () {",
+              "  pm.expect(body.productId).to.eql(pm.collectionVariables.get('product_id'));",
+              "  pm.expect(body.quantity).to.eql(Number(pm.collectionVariables.get('quantity')));",
+              "  pm.expect(body.totalPrice).to.not.be.undefined;",
+              "});",
+              "if (body.id) pm.collectionVariables.set('order_id', body.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2 - Get my orders",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{access_token}}"
+          }
+        ],
+        "url": "{{gateway_url}}/orders/my-orders"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('My orders returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('Response is an array', function () { pm.expect(pm.response.json()).to.be.an('array'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3 - Get order by ID",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{access_token}}"
+          }
+        ],
+        "url": "{{gateway_url}}/orders/{{order_id}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Order lookup returns 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('Returned order ID matches requested ID', function () { pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('order_id')); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4 - Create order without token (expect 401)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{gateway_url}}/orders",
+        "body": {
+          "mode": "raw",
+          "raw": "{\\n  \"productId\": \"{{product_id}}\",\\n  \"quantity\": 1\\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Unauthenticated request is rejected', function () { pm.response.to.have.status(401); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5 - Create order with invalid quantity (expect 400)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{access_token}}"
+          }
+        ],
+        "url": "{{gateway_url}}/orders",
+        "body": {
+          "mode": "raw",
+          "raw": "{\\n  \"productId\": \"{{product_id}}\",\\n  \"quantity\": 0\\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Invalid quantity is rejected', function () { pm.response.to.have.status(400); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "6 - Create order with unknown product (expect 404)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "Authorization",
+            "value": "Bearer {{access_token}}"
+          }
+        ],
+        "url": "{{gateway_url}}/orders",
+        "body": {
+          "mode": "raw",
+          "raw": "{\\n  \"productId\": \"non-existing-product-id\",\\n  \"quantity\": 1\\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Unknown product returns 404', function () { pm.response.to.have.status(404); });"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

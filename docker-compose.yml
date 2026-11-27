@@ -1,0 +1,349 @@
+
+services:
+
+  # ============================
+  # INFRASTRUCTURE
+  # ============================
+
+  mongodb:
+    image: mongo:7
+    container_name: mongodb
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb_data:/data/db
+    networks:
+      - ecommerce-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+
+  mysql:
+    image: mysql:8
+    container_name: mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: auth_jwt_db
+    ports:
+      - "3307:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - ecommerce-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+
+  kafka:
+    image: apache/kafka:4.1.1
+    container_name: kafka
+    ports:
+      - "9093:9093"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:9093,CONTROLLER://:9094
+
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:9093
+
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9094
+
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+
+    networks:
+      - ecommerce-network
+
+    restart: unless-stopped
+
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+
+  # ============================
+  # SERVICE DISCOVERY
+  # ============================
+
+  eureka-server:
+    build:
+      context: ./eureka-server
+      dockerfile: Dockerfile
+
+    container_name: eureka-server
+
+    ports:
+      - "8761:8761"
+
+    environment:
+      SERVER_PORT: 8761
+      EUREKA_CLIENT_REGISTER_WITH_EUREKA: "false"
+      EUREKA_CLIENT_FETCH_REGISTRY: "false"
+
+    networks:
+      - ecommerce-network
+
+    restart: unless-stopped
+
+
+  # ============================
+  # AUTH SERVICE
+  # ============================
+
+  auth-service:
+    build:
+      context: ./authsphere-jwt
+      dockerfile: Dockerfile
+
+    container_name: auth-service
+
+    ports:
+      - "8082:8082"
+
+    environment:
+      SERVER_PORT: 8082
+
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/auth_jwt_db
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+
+      JWT_SECRET: ${JWT_SECRET}
+
+    depends_on:
+      mysql:
+        condition: service_healthy
+      eureka-server:
+        condition: service_started
+
+    networks:
+      - ecommerce-network
+
+    restart: unless-stopped
+
+
+  # ============================
+  # PRODUCT SERVICE
+  # ============================
+
+  product-service:
+    build:
+      context: ./product-service
+      dockerfile: Dockerfile
+
+    container_name: product-service
+
+    ports:
+      - "8081:8081"
+
+    environment:
+      SERVER_PORT: 8081
+
+      SPRING_DATA_MONGODB_URI: mongodb://mongodb:27017/product_db
+
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      eureka-server:
+        condition: service_started
+
+    networks:
+      - ecommerce-network
+
+    restart: unless-stopped
+
+
+  # ============================
+  # ORDER SERVICE
+  # ============================
+
+  order-service:
+    build:
+      context: ./order-service
+      dockerfile: Dockerfile
+
+    container_name: order-service
+
+    ports:
+      - "8083:8083"
+
+    environment:
+      SERVER_PORT: 8083
+
+      SPRING_DATA_MONGODB_URI: mongodb://mongodb:27017/order_db
+
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+
+      JWT_SECRET: ${JWT_SECRET}
+
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      eureka-server:
+        condition: service_started
+      product-service:
+        condition: service_started
+
+    networks:
+      - ecommerce-network
+
+    restart: unless-stopped
+
+
+  # ============================
+  # INVENTORY SERVICE
+  # ============================
+
+  inventory-service:
+    build:
+      context: ./inventory-service
+      dockerfile: Dockerfile
+
+    container_name: inventory-service
+
+    ports:
+      - "8085:8085"
+
+    environment:
+      SERVER_PORT: 8085
+
+      SPRING_DATA_MONGODB_URI: mongodb://mongodb:27017/inventory_db
+
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      eureka-server:
+        condition: service_started
+
+    networks:
+      - ecommerce-network
+
+    restart: unless-stopped
+
+
+  # ============================
+  # NOTIFICATION SERVICE
+  # ============================
+
+  notification-service:
+    build:
+      context: ./notification-service
+      dockerfile: Dockerfile
+
+    container_name: notification-service
+
+    ports:
+      - "8084:8084"
+
+    environment:
+      SERVER_PORT: 8084
+
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+
+    depends_on:
+      kafka:
+        condition: service_healthy
+      eureka-server:
+        condition: service_started
+
+    networks:
+      - ecommerce-network
+
+    restart: unless-stopped
+
+
+  # ============================
+  # API GATEWAY
+  # ============================
+
+  api-gateway:
+    build:
+      context: ./api-gateway
+      dockerfile: Dockerfile
+
+    container_name: api-gateway
+
+    ports:
+      - "8080:8080"
+
+    environment:
+      SERVER_PORT: 8080
+
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka-server:8761/eureka/
+
+    depends_on:
+      eureka-server:
+        condition: service_started
+      auth-service:
+        condition: service_started
+      product-service:
+        condition: service_started
+      order-service:
+        condition: service_started
+      inventory-service:
+        condition: service_started
+
+    networks:
+      - ecommerce-network
+
+    restart: unless-stopped
+
+
+# ============================
+# PERSISTENT STORAGE
+# ============================
+
+volumes:
+  mongodb_data:
+  mysql_data:
+  kafka_data:
+
+
+# ============================
+# DOCKER NETWORK
+# ============================
+
+networks:
+  ecommerce-network:
+    driver: bridge
